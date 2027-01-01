@@ -27,7 +27,7 @@ label.f{display:grid;gap:3px;font-size:14px;color:var(--soft)}label.f>*{color:va
 #song{width:min(320px,86vw)}
 .steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:12px}
 .steps button{text-align:left;line-height:1.25}.steps b{display:block}.steps span{font-size:14px;color:var(--soft)}
-.steps [aria-pressed=true]{background:#a5244c;border-color:#a5244c;color:#fff}.steps [aria-pressed=true] span{color:#ffe1ea}
+#presets [aria-pressed=true]{border-color:#a5244c;box-shadow:inset 0 0 0 1px #a5244c}.steps [aria-pressed=true]{background:#a5244c;border-color:#a5244c;color:#fff}.steps [aria-pressed=true] span{color:#ffe1ea}
 .stage{background:var(--felt);color:#fff;margin-inline:calc(-1*max(16px,3vw));position:relative}
 .hud{display:flex;justify-content:space-between;gap:16px;padding:12px max(16px,3vw) 6px;min-height:92px;align-items:center}
 #lyric{font-size:clamp(20px,3vw,32px);line-height:1.2;font-weight:600;color:#e5b3c2}#lyric i{font-style:normal;color:#fff}#lyric u{text-decoration:none;color:var(--rh)}
@@ -95,6 +95,7 @@ footer{padding-bottom:40px}
       <h2>Acompáñate mientras cantas</h2>
       <p>Escribe los acordes de tu cancionero. La izquierda llevará el bajo, la derecha los acordes y tú pones la voz.</p>
       <div class="row" id="presets" style="margin-bottom:10px"></div>
+      <label class="f" style="margin-bottom:10px">Tono de la progresión<select id="key"></select></label>
       <label class="f">Acordes, un compás entre cada barra<textarea id="chords" spellcheck="false"></textarea></label>
       <p class="hint" id="chordErr">Valen C, Am, F#m, Bb, G7, Cmaj7, Am7, Dsus4, Bdim. También en español: Do, Lam, Sol7.</p>
       <div class="row">
@@ -172,7 +173,7 @@ function parseChord(x){
   let q=m[3].replace(/^(M7|Maj7|Δ)$/,'maj7').replace(/^(min|-)/,'m').replace(/^sus$/,'sus4').replace(/^°$/,'dim').replace(/^\+$/,'aug');
   if(!QUAL[q])return null;
   const acc=c=>/[#♯]/.test(c||'')?1:/[b♭]/.test(c||'')?-1:0,root=(PC[m[1]]+acc(m[2])+12)%12;
-  return{root,q,iv:QUAL[q],bass:m[4]?(PC[m[4]]+acc(m[5])+12)%12:root}}
+  return{root,ltr:m[1],ac:acc(m[2]),q,iv:QUAL[q],bass:m[4]?(PC[m[4]]+acc(m[5])+12)%12:root}}
 function parseChords(str,meter){
   const out=[],bars=str.replace(/\n/g,'|').split('|').map(b=>b.trim()).filter(Boolean);
   bars.forEach((b,i)=>{const cs=b.split(/\s+/),n=cs.length;
@@ -180,6 +181,10 @@ function parseChords(str,meter){
     let s=i*meter;cs.forEach((c,j)=>{const k=parseChord(c);if(!k)throw Error('No entiendo el acorde «'+c+'» del compás '+(i+1));
       const d=Math.floor(meter/n)+(j<meter%n?1:0);out.push({...k,s,d});s+=d})});
   return{chords:out,bars:bars.length}}
+/* cambia de tono una progresión escrita en Do */
+const KEYS=['C','Db','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+function inKey(str,key){const k=KEYS.indexOf(key),N=/b|^F$/.test(key)?['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B']:['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  return str.replace(/[A-G](?=m|\s|$)/g,c=>N[(PC[c]+k)%12])}
 const lowRoot=pc=>pc>=5?36+pc:48+pc; /* de Fa2 a Mi3 */
 function leftHand(chords,lv){
   const o=[],add=(p,s,d,f)=>o.push({h:'L',p,s,d,f});
@@ -282,7 +287,7 @@ const all=()=>[...SONGS,...extra];
 function fillSongs(){const lv=['','Para empezar','Un paso más','Con más movimiento'],s=$('song');s.textContent='';
   for(const [label,list] of [...[1,2,3].map(l=>[lv[l],SONGS.filter(x=>x.lv==l)]),['Tuyas',extra]]){if(!list.length)continue;const o=document.createElement('optgroup');o.label=label;
     for(const x of list){const e=new Option(x.name,x.id);o.append(e)}s.append(o)}}
-function load(id,keep){cur=all().find(x=>x.id==id)||SONGS[0];$('song').value=cur.id;P=build(cur,+$('lhLevel').value);
+function load(id,keep){infoKey='';cur=all().find(x=>x.id==id)||SONGS[0];$('song').value=cur.id;P=build(cur,+$('lhLevel').value);
   $('lhLevel').disabled=!!cur.notes;$('from').value=1;$('from').max=$('to').max=P.bars;$('to').value=P.bars;store.song=SONGS.includes(cur)?cur.id:SONGS[0].id;save();
   range();setStep(keep?step:0)}
 function range(){const ps=P.notes.map(n=>n.p+tr());lo=Math.min(...ps);hi=Math.max(...ps);lo-=lo%12;hi+=11-hi%12;
@@ -355,7 +360,7 @@ function info(){if(!P)return;
     b.forEach(n=>{const e=document.createElement(n==c&&i>=0?'u':n.s<=pos?'i':'span');e.textContent=n.t.replace(/-$/,'')+(n.t.endsWith('-')?'':' ');ly.append(e)})}
   else ly.textContent=cur.name;
   const C=P.chords;$('chord').textContent='';
-  if(C){let k=C.findLastIndex(c=>c.s<=pos+.02);if(k<0)k=0;const cn=c=>nm(c.root+tr()+12)+c.q+(c.bass!=c.root?'/'+nm(c.bass+tr()+12):'');$('chord').append(cn(C[k]));const s=document.createElement('small');const nx=C.slice(k+1).find(c=>cn(c)!=cn(C[k]));s.textContent=nx?'después '+cn(nx):'hasta el final';$('chord').append(s)}}
+  if(C){let k=C.findLastIndex(c=>c.s<=pos+.02);if(k<0)k=0;const cn=c=>(tr()?nm(c.root+tr()+12):nm(PC[c.ltr]+12)+['♭','','♯'][c.ac+1])+c.q+(c.bass!=c.root?'/'+nm(c.bass+tr()+12):'');$('chord').append(cn(C[k]));const s=document.createElement('small');const nx=C.slice(k+1).find(c=>cn(c)!=cn(C[k]));s.textContent=nx?'después '+cn(nx):'hasta el final';$('chord').append(s)}}
 
 /* dibujo */
 function layout(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);
@@ -406,7 +411,10 @@ $('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObject
 addEventListener('keydown',e=>{if(e.code=='Space'&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName)){e.preventDefault();start()}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)start()});
 const PRE=[['Rueda de los 50','C | C | Am | Am | F | G | C | C',112],['Cuatro acordes pop','C | G | Am | F',92],['Balada melancólica','Am | F | C | G | Am | F | G | C',72],['Vals sencillo','C | C | F | F | G | G | C | C',96]];
-PRE.forEach(([n,c,b],i)=>{const e=document.createElement('button');e.textContent=n;e.onclick=()=>{$('chords').value=c;$('bpm').value=b;$('meter').value=i==3?3:4};$('presets').append(e)});$('chords').value=PRE[0][1];$('bpm').value=112;
+PRE.forEach(([n,c,b],i)=>{const e=document.createElement('button');e.textContent=n;e.onclick=()=>{usePre(i);$('bpm').value=b;$('meter').value=i==3?3:4};$('presets').append(e)});
+KEYS.forEach((k,i)=>$('key').add(new Option(`${['Do','Re♭','Re','Mi♭','Mi','Fa','Fa♯','Sol','La♭','La','Si♭','Si'][i]} (${k.replace('b','♭').replace('#','♯')})`,k)));
+let pre=0;const usePre=i=>{pre=i;$('chords').value=inKey(PRE[i][1],$('key').value);[...$('presets').children].forEach((b,j)=>b.setAttribute('aria-pressed',j==i))};
+$('key').onchange=()=>{usePre(pre);$('chordErr').textContent='Pulsa «Crear y practicar» para oírla en este tono.'};usePre(0);$('bpm').value=112;
 $('make').onclick=()=>{try{const s={id:'ACOMP',name:'Mi acompañamiento',meter:+$('meter').value,bpm:Math.min(200,Math.max(40,+$('bpm').value||90)),ch:$('chords').value,style:$('style').value};if(!s.ch.trim())throw Error('Escribe al menos un acorde');build(s);
   extra=extra.filter(x=>x.id!='ACOMP').concat(s);fillSongs();$('parts').hidden=true;load('ACOMP');$('chordErr').textContent='Listo: ya está arriba, en el paso «Escucha».';scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}catch(e){$('chordErr').textContent=e.message}};
 function assign(){const R=$('pR').value,L=$('pL').value,ns=[],add=(k,h,split)=>{if(k==='')return;raw.parts[k].notes.forEach(n=>{if(!split||(h=='R')==(n.p>=60))ns.push({...n,h,t:''})})};
